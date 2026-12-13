@@ -1,0 +1,12 @@
+{
+    "site_url": "http://localhost:8080",
+    "site_path": "/path/to/wordpress",
+    "strategy": "cli",
+    "wp_cli_path": "wp",
+    "admin_user": "",
+    "urls_to_check": ["/"],
+    "visual_threshold": 0.05,
+    "backup_plugin": "updraftplus",
+    "headless": false,
+    "run_base_dir": "snapshots"
+}

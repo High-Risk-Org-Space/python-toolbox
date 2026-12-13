@@ -1,0 +1,12 @@
+# Browser automation
+playwright
+selenium
+webdriver-manager
+
+# HTTP & HTML parsing
+requests
+beautifulsoup4
+
+# Optional OpenCV image-quality analysis for Sitemap Image Downloader
+opencv-python
+numpy

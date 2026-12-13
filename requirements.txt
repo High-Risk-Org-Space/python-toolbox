@@ -1,0 +1,19 @@
+customtkinter
+ffmpeg-python
+win10toast; sys_platform == 'win32'
+python-dotenv
+PyYAML
+playwright
+Pillow
+pypdf
+cryptography
+msoffcrypto-tool
+pyzipper
+py7zr
+requests
+beautifulsoup4
+# Optional heavy automation/vision dependencies (see automation/requirements.txt or pyproject.toml extras):
+# selenium
+# webdriver-manager
+# opencv-python
+# numpy

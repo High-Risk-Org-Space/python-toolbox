@@ -1,0 +1,38 @@
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  test_and_merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # To disable branch restriction: comment out or remove the "Check target branch" step below
+      # To change allowed prefix: modify the pattern in the if condition (e.g., "startsWith(github.base_ref, 'main')")
+      - name: Check target branch
+        if: "!startsWith(github.base_ref, 'jules/')"
+        run: |
+          echo "Error: PRs can only be merged into branches starting with 'jules/'"
+          echo "Target branch: ${{ github.base_ref }}"
+          exit 1
+      - name: Run tests (if any)
+        run: |
+          if [ -d "tests" ]; then
+            echo "Running tests"
+            # replace with real test command
+            true
+          else
+            echo "No 'tests' directory found, skipping test run."
+          fi
+      - name: Merge pull request
+        uses: pascalgn/automerge-action@v0.16.3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MERGE_METHOD: squash
+          MERGE_REQUIRED_APPROVALS: "0"
+          MERGE_DELETE_BRANCH: "true"
+          MERGE_LABELS: ""

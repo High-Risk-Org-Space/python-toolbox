@@ -1,0 +1,19 @@
+## 2024-07-22 - Verify Architectural Diagrams
+**Insight:** Architectural documentation, especially project structure diagrams, can easily become outdated as the codebase evolves (e.g., the `ARCHITECTURE.md` file was missing the `automation/` directory). This creates a direct conflict between the documentation and the source of truth, which can confuse new contributors.
+**Action:** Always cross-reference architectural diagrams with the actual file system during documentation reviews. Prioritize fixing these factual inaccuracies, as they represent low-effort, high-impact improvements to project clarity.## 2026-01-30 - Clarify GUI Integration of Standalone Scripts
+**Insight:** A major documentation gap existed where several key utilities in the `automation/` and `standalone/` directories were described as "not part of the GUI" or "strictly standalone," despite being fully integrated into the main application. This created confusion for users and contributors regarding the project's features and architecture.
+**Action:** Always verify if a script is imported or utilized in the main GUI entry points (like `utils/gui.py`) before describing its integration status in directory-level READMEs or architectural documents.
+## 2026-01-31 - Align Main README with GUI Categories
+**Insight:** The main `README.md` was out of sync with the actual toolset available in the GUI, specifically missing entire categories like 'Workflow', 'Automation', and 'Text Tools' and incorrectly stating that standalone scripts were not integrated. This created a fractured user experience where the primary documentation didn't reflect the application's actual capabilities.
+**Action:** When updating feature lists in the main README, always cross-reference the `self.categories` dictionary in `utils/gui.py` to ensure that the documentation reflects the same categories and tools that a user will see in the application's menu system.
+## 2026-02-01 - Consolidate Standalone Script Documentation
+**Insight:** The `standalone/` directory often contains a mix of legacy scripts and integrated utilities. A fragmented or redundant README in this directory (e.g., documenting one script in detail while omitting others) creates an inconsistent user experience and obscures the project's actual capabilities.
+**Action:** Always provide a comprehensive index of all scripts in utility directories like `standalone/`. Categorize them by their integration status (Integrated vs. Standalone/Legacy) and provide brief, accurate descriptions derived from their docstrings to ensure the directory is self-documenting.
+
+## 2024-02-02 - Maintain Factual Accuracy in Prerequisite Documentation
+**Insight:** Technical documentation, particularly regarding dependencies and standard libraries, must be precise to avoid developer confusion. Incorrectly identifying a third-party library (like `customtkinter`) as a standard library can lead to setup failures if developers assume it doesn't need to be installed.
+**Action:** Always verify the "standard library" status of a package against official documentation before claiming it in the project's technology stack description. If a package is listed in `requirements.txt`, it is an external dependency.
+
+## 2026-02-05 - Remove Confusing Draft and Legacy Documentation
+**Insight:** Draft and legacy documentation files (e.g., `docs/Drafts.md`) containing references to unrelated projects or outdated roadmaps can severely hinder the onboarding of new contributors by creating confusion about the project's current purpose and direction.
+**Action:** Proactively identify and remove documentation "noise." Before creating or updating a contribution guide, audit existing `docs/` for obsolete drafts and ensure all instructions align with the current file structure and architectural patterns.
