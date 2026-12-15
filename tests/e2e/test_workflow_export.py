@@ -130,3 +130,28 @@ def test_workflow_json_output_dir_used_on_run(tmp_path):
 
     assert (final_output_dir / "song1.vtt").exists()
     assert "WEBVTT" in (final_output_dir / "song1.vtt").read_text(encoding="utf-8")
+
+
+def test_workflow_legacy_kwargs_param_ignored(tmp_path):
+    """Workflows saved by older GUI versions carry a literal "kwargs": None
+    param from signature introspection; the engine must not pass it through
+    (batch_convert rejects unknown arguments)."""
+    input_dir = tmp_path / "my_songs"
+    input_dir.mkdir()
+    final_output_dir = tmp_path / "exported_songs"
+    (input_dir / "song1.lrc").write_text("[00:01.00]Lyric 1", encoding="utf-8")
+
+    workflow = Workflow("Legacy GUI Save")
+    workflow.steps.append({
+        "name": "MediaProcessor.batch_convert",
+        "params": {
+            "directory": "{input}",
+            "conversion_type": "subtitle",
+            "recursive": False,
+            "timeout": None,
+            "kwargs": None,
+            "output_format": "vtt",
+        },
+    })
+    WorkflowEngine(workflow).run(str(input_dir), output_path=str(final_output_dir))
+    assert (final_output_dir / "song1.vtt").exists()

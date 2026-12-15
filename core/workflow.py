@@ -158,6 +158,13 @@ class WorkflowEngine:
             for i, step in enumerate(self.workflow.steps):
                 step_name = step['name']
                 params = step["params"].copy()
+                # Workflows saved by older GUI versions may carry a
+                # literal "kwargs"/"args" entry from signature
+                # introspection; it is not a real parameter.
+                for variadic in ("kwargs", "args"):
+                    value = params.pop(variadic, None)
+                    if isinstance(value, dict):
+                        params.update(value)
 
                 for p_name, p_value in params.items():
                     if isinstance(p_value, str) and p_value == "{input}":

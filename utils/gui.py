@@ -3768,6 +3768,12 @@ class WorkflowManagerFrame(BaseFrame):
             for p, v in step_info["params"].items():
                 if p in ['self', 'cls']:
                     continue
+                # Variadic params (**kwargs) are not user-configurable
+                # fields; storing them (e.g. "kwargs": None) makes the
+                # engine pass a bogus keyword the step then rejects.
+                if v.kind in (inspect.Parameter.VAR_KEYWORD,
+                              inspect.Parameter.VAR_POSITIONAL):
+                    continue
                 if p in ['input_path', 'src', 'directory', 'path', 'target_path']:
                     new_step["params"][p] = "{input}"
                 else:
