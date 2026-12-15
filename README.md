@@ -192,4 +192,4 @@ Please see our **[Contribution Guide](CONTRIBUTING.md)** for detailed instructio
 
 ## 📝 License
 
-MIT License - See LICENSE file for details
+All rights reserved.
