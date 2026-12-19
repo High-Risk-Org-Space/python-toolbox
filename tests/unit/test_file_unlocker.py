@@ -266,15 +266,29 @@ def test_rar_handler_with_mocked_cli(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(RarFormatHandler, "_find_cli", staticmethod(lambda: ("7z", "/usr/bin/7z")))
 
     def fake_run(cmd, **kwargs):
-        if "t" in cmd and "-pRarSecret" in cmd:
-            return SimpleNamespace(returncode=0)
+        pw_input = kwargs.get("input", "")
+        assert not any("RarSecret" in arg for arg in cmd), f"Password leaked in argv: {cmd}"
+        if "t" in cmd and pw_input == "RarSecret\n":
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
         if "t" in cmd:
-            return SimpleNamespace(returncode=2)
-        if "x" in cmd and "-pRarSecret" in cmd:
+            return SimpleNamespace(returncode=2, stdout="", stderr="")
+        if "l" in cmd and "-slt" in cmd and pw_input == "RarSecret\n":
+            listing = (
+                "Listing archive: archive.rar\n\n"
+                "----------\n"
+                "Path = inside.txt\n"
+                "Folder = -\n"
+                "Size = 6\n"
+                "Attributes = A -rw-r--r--\n"
+                "Symbolic Link =\n"
+                "Hard Link =\n"
+            )
+            return SimpleNamespace(returncode=0, stdout=listing, stderr="")
+        if "x" in cmd and pw_input == "RarSecret\n":
             out_arg = [c for c in cmd if c.startswith("-o")][0][2:]
             (Path(out_arg) / "inside.txt").write_text("rar-ok", encoding="utf-8")
-            return SimpleNamespace(returncode=0)
-        return SimpleNamespace(returncode=1)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="")
 
     monkeypatch.setattr("subprocess.run", fake_run)
 

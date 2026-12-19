@@ -20,9 +20,12 @@ Supports:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import re
 import shutil
+import stat
 import tempfile
 import zipfile
 from abc import ABC, abstractmethod
@@ -166,8 +169,13 @@ class FileUnlockReport:
 
 def _safe_extract_path(base_dir: Path, member_name: str) -> Path:
     """Resolve an archive member path safely inside base_dir (blocks Zip-Slip)."""
+    if "\x00" in member_name:
+        raise ValueError(f"Blocked unsafe archive path containing null byte: {member_name!r}")
+    if re.match(r"^[A-Za-z]:", member_name) or member_name.startswith("\\"):
+        raise ValueError(f"Blocked unsafe archive path traversal: {member_name}")
+    normalized = member_name.replace("\\", "/")
     base_resolved = base_dir.resolve()
-    target = (base_resolved / member_name).resolve()
+    target = (base_resolved / normalized).resolve()
     if target != base_resolved and base_resolved not in target.parents:
         raise ValueError(f"Blocked unsafe archive path traversal: {member_name}")
     return target
@@ -422,6 +430,7 @@ class RarFormatHandler(FormatUnlockHandler):
     format_name = "rar"
     extensions = (".rar",)
     is_archive = True
+    _CLI_TIMEOUT_SECONDS = 120
 
     @staticmethod
     def _find_cli() -> Optional[Tuple[str, str]]:
@@ -430,6 +439,185 @@ class RarFormatHandler(FormatUnlockHandler):
             if exe:
                 return (tool, exe)
         return None
+
+    @staticmethod
+    def _find_lsar(unar_exe: str) -> Optional[str]:
+        sibling = Path(unar_exe).with_name("lsar")
+        if sibling.is_file() and os.access(sibling, os.X_OK):
+            return str(sibling)
+        return shutil.which("lsar")
+
+    @staticmethod
+    def _is_unsafe_unix_mode(token: str) -> bool:
+        return bool(re.match(r"^[lbcps][rwxstST-]{9}$", token))
+
+    @classmethod
+    def _parse_unrar_listing(cls, output: str) -> List[str]:
+        """Parse `unrar lt` technical output and reject symlink/special entries."""
+        members: List[str] = []
+        current_name: Optional[str] = None
+        current_type: Optional[str] = None
+        current_target: Optional[str] = None
+        current_attrs: Optional[str] = None
+
+        def _flush_entry() -> None:
+            if current_name is None:
+                return
+            entry_type = (current_type or "").strip().lower()
+            if entry_type and entry_type not in {"file", "directory"}:
+                raise ValueError(
+                    f"Blocked unsafe RAR archive entry '{current_name}' (type: {current_type})"
+                )
+            if current_target:
+                raise ValueError(
+                    f"Blocked unsafe RAR link entry '{current_name}' -> {current_target}"
+                )
+            if current_attrs:
+                attrs = current_attrs.strip()
+                for token in attrs.split():
+                    if cls._is_unsafe_unix_mode(token):
+                        raise ValueError(
+                            f"Blocked unsafe RAR archive entry '{current_name}' (mode: {token})"
+                        )
+            members.append(current_name)
+
+        for raw_line in output.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            name_match = re.match(r"^Name:\s*(.*)$", line)
+            if name_match:
+                _flush_entry()
+                current_name = name_match.group(1)
+                current_type = None
+                current_target = None
+                current_attrs = None
+                continue
+            if current_name is None:
+                continue
+            type_match = re.match(r"^Type:\s*(.*)$", line)
+            if type_match:
+                current_type = type_match.group(1)
+                continue
+            target_match = re.match(r"^Target:\s*(.*)$", line)
+            if target_match:
+                current_target = target_match.group(1).strip()
+                continue
+            attrs_match = re.match(r"^Attributes:\s*(.*)$", line)
+            if attrs_match:
+                current_attrs = attrs_match.group(1)
+                continue
+
+        _flush_entry()
+        if not members:
+            raise RuntimeError("Failed to parse any archive members from unrar listing output.")
+        return members
+
+    @classmethod
+    def _parse_7z_listing(cls, output: str) -> List[str]:
+        """Parse `7z l -slt` / `7zz l -slt` output and reject symlink/special entries."""
+        lines = output.splitlines()
+        sep_idx: Optional[int] = None
+        for idx, line in enumerate(lines):
+            if line.strip() == "----------":
+                sep_idx = idx
+                break
+        if sep_idx is None:
+            raise RuntimeError("Failed to parse 7z technical listing output (missing separator).")
+
+        members: List[str] = []
+        blocks: List[List[str]] = []
+        current_block: List[str] = []
+        for raw_line in lines[sep_idx + 1 :]:
+            if not raw_line.strip():
+                if current_block:
+                    blocks.append(current_block)
+                    current_block = []
+                continue
+            current_block.append(raw_line)
+        if current_block:
+            blocks.append(current_block)
+
+        for block in blocks:
+            kv: Dict[str, str] = {}
+            for raw_line in block:
+                if "=" not in raw_line:
+                    continue
+                key, value = raw_line.split("=", 1)
+                kv[key.strip()] = value.strip()
+            path = kv.get("Path")
+            if not path:
+                continue
+            for link_key in ("Symbolic Link", "Hard Link", "Link", "Target"):
+                if kv.get(link_key):
+                    raise ValueError(
+                        f"Blocked unsafe RAR link entry '{path}' ({link_key}: {kv[link_key]})"
+                    )
+            mode = kv.get("Mode", "")
+            if mode and cls._is_unsafe_unix_mode(mode.split()[0]):
+                raise ValueError(
+                    f"Blocked unsafe RAR archive entry '{path}' (mode: {mode})"
+                )
+            attrs = kv.get("Attributes", "")
+            if attrs:
+                for token in attrs.split():
+                    if cls._is_unsafe_unix_mode(token) or token == "l":
+                        raise ValueError(
+                            f"Blocked unsafe RAR archive entry '{path}' (attributes: {attrs})"
+                        )
+            characteristics = kv.get("Characteristics", "").upper()
+            if any(flag in characteristics for flag in ("SYMLINK", "HARDLINK", "REPARSE")):
+                raise ValueError(
+                    f"Blocked unsafe RAR archive entry '{path}' (characteristics: {kv['Characteristics']})"
+                )
+            members.append(path)
+
+        if not members:
+            raise RuntimeError("Failed to parse any archive members from 7z listing output.")
+        return members
+
+    @staticmethod
+    def _parse_lsar_listing(output: str) -> List[str]:
+        """Parse `lsar -j` JSON output and reject symlink/special entries."""
+        try:
+            payload = json.loads(output)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Failed to parse lsar JSON listing output: {exc}") from exc
+
+        contents = payload.get("lsarContents") if isinstance(payload, dict) else None
+        if not isinstance(contents, list) or not contents:
+            raise RuntimeError("Failed to parse any archive members from lsar JSON listing output.")
+
+        members: List[str] = []
+        for entry in contents:
+            if not isinstance(entry, dict):
+                raise RuntimeError("Unexpected entry format in lsar JSON listing output.")
+            name = entry.get("XADFileName")
+            if not isinstance(name, str) or not name:
+                raise RuntimeError("Missing member filename in lsar JSON listing output.")
+            if entry.get("XADIsLink") or entry.get("XADLinkDestination"):
+                raise ValueError(f"Blocked unsafe RAR link entry '{name}'")
+            posix_perms = entry.get("XADPosixPermissions")
+            if isinstance(posix_perms, int):
+                file_type = stat.S_IFMT(posix_perms)
+                if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise ValueError(
+                        f"Blocked unsafe RAR archive entry '{name}' (mode: {oct(posix_perms)})"
+                    )
+            members.append(name)
+        return members
+
+    @staticmethod
+    def _reject_extracted_symlinks(extract_dir: Path) -> None:
+        for root, dirs, files in os.walk(extract_dir, followlinks=False):
+            for name in dirs + files:
+                candidate = Path(root) / name
+                if candidate.is_symlink():
+                    try:
+                        candidate.unlink()
+                    except OSError:
+                        pass
+                    raise ValueError(f"Blocked extracted symlink: {candidate}")
 
     def process(
         self,
@@ -490,26 +678,116 @@ class RarFormatHandler(FormatUnlockHandler):
             )
         tool_name, exe = cli
 
+        def _run_cli(cmd: List[str], pw: Optional[str], check: bool = False) -> subprocess.CompletedProcess:
+            stdin_data = f"{pw}\n" if pw is not None else ""
+            try:
+                return subprocess.run(
+                    cmd,
+                    input=stdin_data,
+                    capture_output=True,
+                    text=True,
+                    check=check,
+                    timeout=self._CLI_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(f"{tool_name} command timed out after {self._CLI_TIMEOUT_SECONDS}s") from exc
+
         def _test_cli(pw: Optional[str]) -> bool:
             if tool_name == "unrar":
-                cmd = [exe, "t", "-y", f"-p{pw}" if pw is not None else "-p-", source_path]
+                cmd = [exe, "t", "-y"]
+                if pw is None:
+                    cmd.append("-p-")
+                cmd.extend(["--", source_path])
             elif tool_name in {"7z", "7zz"}:
-                cmd = [exe, "t", "-y", f"-p{pw}" if pw is not None else "-p", source_path]
+                cmd = [exe, "t", "-y"]
+                if pw is None:
+                    cmd.append("-p")
+                cmd.extend(["--", source_path])
             else:
-                cmd = [exe, "-t", "-p", pw or "", source_path]
-            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                if pw is not None:
+                    raise RuntimeError(
+                        "RAR password decryption via 'unar' is disabled because 'unar' does not support passing passwords without exposing them in process arguments. Install 'rarfile', 'unrar', '7z', or '7zz'."
+                    )
+                cmd = [exe, "-t", source_path]
+            res = _run_cli(cmd, pw, check=False)
             return res.returncode == 0
+
+        def _validate_and_extract(dest_dir: str, pw: Optional[str]) -> None:
+            dest_base = Path(dest_dir)
+            if tool_name == "unrar":
+                list_cmd = [exe, "lt", "-y"]
+                if pw is None:
+                    list_cmd.append("-p-")
+                list_cmd.extend(["--", source_path])
+                list_res = _run_cli(list_cmd, pw, check=False)
+                if list_res.returncode != 0:
+                    raise RuntimeError(
+                        f"Failed to list RAR archive contents with unrar (exit code {list_res.returncode})."
+                    )
+                members = self._parse_unrar_listing(list_res.stdout or "")
+                for member in members:
+                    _safe_extract_path(dest_base, member)
+
+                dest_base.mkdir(parents=True, exist_ok=True)
+                dest_with_sep = os.path.join(str(dest_base), "")
+                extract_cmd = [exe, "x", "-y", "-ol-"]
+                if pw is None:
+                    extract_cmd.append("-p-")
+                extract_cmd.extend(["--", source_path, dest_with_sep])
+                _run_cli(extract_cmd, pw, check=True)
+            elif tool_name in {"7z", "7zz"}:
+                list_cmd = [exe, "l", "-slt", "-y"]
+                if pw is None:
+                    list_cmd.append("-p")
+                list_cmd.extend(["--", source_path])
+                list_res = _run_cli(list_cmd, pw, check=False)
+                if list_res.returncode != 0:
+                    raise RuntimeError(
+                        f"Failed to list RAR archive contents with {tool_name} (exit code {list_res.returncode})."
+                    )
+                members = self._parse_7z_listing(list_res.stdout or "")
+                for member in members:
+                    _safe_extract_path(dest_base, member)
+
+                dest_base.mkdir(parents=True, exist_ok=True)
+                extract_cmd = [exe, "x", "-y"]
+                if pw is None:
+                    extract_cmd.append("-p")
+                extract_cmd.extend([f"-o{dest_base}", "--", source_path])
+                _run_cli(extract_cmd, pw, check=True)
+            else:
+                if pw is not None:
+                    raise RuntimeError(
+                        "RAR password decryption via 'unar' is disabled because 'unar' does not support passing passwords without exposing them in process arguments. Install 'rarfile', 'unrar', '7z', or '7zz'."
+                    )
+                lsar_exe = self._find_lsar(exe)
+                if not lsar_exe:
+                    raise RuntimeError(
+                        "Pre-validating RAR archives with 'unar' requires 'lsar' on PATH."
+                    )
+                list_res = _run_cli([lsar_exe, "-j", source_path], None, check=False)
+                if list_res.returncode != 0:
+                    raise RuntimeError(
+                        f"Failed to list RAR archive contents with lsar (exit code {list_res.returncode})."
+                    )
+                members = self._parse_lsar_listing(list_res.stdout or "")
+                for member in members:
+                    _safe_extract_path(dest_base, member)
+
+                dest_base.mkdir(parents=True, exist_ok=True)
+                _run_cli([exe, "-f", "-o", str(dest_base), source_path], None, check=True)
+
+            self._reject_extracted_symlinks(dest_base)
 
         if _test_cli(None):
             if not check_only and extract_dir:
-                Path(extract_dir).mkdir(parents=True, exist_ok=True)
-                if tool_name == "unrar":
-                    subprocess.run([exe, "x", "-y", "-p-", source_path, str(extract_dir)], check=True, capture_output=True)
-                elif tool_name in {"7z", "7zz"}:
-                    subprocess.run([exe, "x", "-y", "-p", f"-o{extract_dir}", source_path], check=True, capture_output=True)
-                else:
-                    subprocess.run([exe, "-f", "-o", str(extract_dir), source_path], check=True, capture_output=True)
+                _validate_and_extract(extract_dir, None)
             return ("unencrypted", None)
+
+        if tool_name == "unar" and passwords:
+            raise RuntimeError(
+                "RAR password decryption via 'unar' is disabled because 'unar' does not support passing passwords without exposing them in process arguments. Install 'rarfile', 'unrar', '7z', or '7zz'."
+            )
 
         matched_pw = None
         for pw in passwords:
@@ -524,13 +802,7 @@ class RarFormatHandler(FormatUnlockHandler):
             raise RuntimeError(
                 "RAR files cannot be re-packed without encryption; enable 'Extract archives on decrypt' or 'Check password only'."
             )
-        Path(extract_dir).mkdir(parents=True, exist_ok=True)
-        if tool_name == "unrar":
-            subprocess.run([exe, "x", "-y", f"-p{matched_pw}", source_path, str(extract_dir)], check=True, capture_output=True)
-        elif tool_name in {"7z", "7zz"}:
-            subprocess.run([exe, "x", "-y", f"-p{matched_pw}", f"-o{extract_dir}", source_path], check=True, capture_output=True)
-        else:
-            subprocess.run([exe, "-f", "-p", matched_pw, "-o", str(extract_dir), source_path], check=True, capture_output=True)
+        _validate_and_extract(extract_dir, matched_pw)
         return ("unlocked", matched_pw)
 
 
