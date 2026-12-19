@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import threading
 import zipfile
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Iterable, List, Optional
 
 import py7zr
 import pyzipper
@@ -14,8 +15,14 @@ import pyzipper
 from utils.tool_registry import register_tool
 
 
-def _collect_inputs(source_path: Path) -> List[tuple[Path, str]]:
+def _collect_inputs(
+    source_path: Path,
+    exclude_paths: Optional[Iterable[Path]] = None,
+) -> List[tuple[Path, str]]:
+    excluded = {p.resolve() for p in (exclude_paths or ())}
     if source_path.is_file():
+        if source_path.resolve() in excluded:
+            return []
         return [(source_path, source_path.name)]
     if source_path.is_dir():
         items: List[tuple[Path, str]] = []
@@ -24,10 +31,27 @@ def _collect_inputs(source_path: Path) -> List[tuple[Path, str]]:
             for fname in sorted(files):
                 fpath = Path(root) / fname
                 if fpath.is_file() and not fpath.is_symlink():
+                    if fpath.resolve() in excluded:
+                        continue
                     rel = fpath.relative_to(source_path.parent)
                     items.append((fpath, str(rel)))
         return items
     raise FileNotFoundError(f"Source path not found: {source_path}")
+
+
+def _write_entries(
+    writer: object,
+    entries: List[tuple[Path, str]],
+    cancel_event: Optional[threading.Event],
+    progress_callback: Optional[Callable[[int, int, str], None]],
+) -> None:
+    total = max(1, len(entries))
+    for idx, (fpath, arcname) in enumerate(entries, start=1):
+        if cancel_event and cancel_event.is_set():
+            raise InterruptedError("Archive creation cancelled.")
+        writer.write(str(fpath), arcname=arcname)
+        if progress_callback:
+            progress_callback(idx, total, f"Added {arcname}")
 
 
 @register_tool(
@@ -56,40 +80,40 @@ def create_archive(
         dest = src.with_suffix(f".{fmt}") if src.is_file() else src.parent / f"{src.name}.{fmt}"
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    entries = _collect_inputs(src)
-    total = max(1, len(entries))
-    pw = password.strip() if password and password.strip() else None
+    with tempfile.NamedTemporaryFile(
+        dir=dest.parent,
+        prefix=f".{dest.name}.",
+        suffix=f".{fmt}",
+        delete=False,
+    ) as tf:
+        tmp_path = Path(tf.name)
 
-    if fmt == "zip":
-        if pw:
-            with pyzipper.AESZipFile(
-                dest,
-                "w",
-                compression=pyzipper.ZIP_DEFLATED,
-                encryption=pyzipper.WZ_AES,
-            ) as zf:
-                zf.setpassword(pw.encode("utf-8"))
-                for idx, (fpath, arcname) in enumerate(entries, start=1):
-                    if cancel_event and cancel_event.is_set():
-                        raise InterruptedError("Archive creation cancelled.")
-                    zf.write(str(fpath), arcname=arcname)
-                    if progress_callback:
-                        progress_callback(idx, total, f"Added {arcname}")
+    try:
+        entries = _collect_inputs(src, exclude_paths=(dest, tmp_path))
+        if cancel_event and cancel_event.is_set():
+            raise InterruptedError("Archive creation cancelled.")
+        pw = password.strip() if password and password.strip() else None
+
+        if fmt == "zip":
+            if pw:
+                with pyzipper.AESZipFile(
+                    tmp_path,
+                    "w",
+                    compression=pyzipper.ZIP_DEFLATED,
+                    encryption=pyzipper.WZ_AES,
+                ) as zf:
+                    zf.setpassword(pw.encode("utf-8"))
+                    _write_entries(zf, entries, cancel_event, progress_callback)
+            else:
+                with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    _write_entries(zf, entries, cancel_event, progress_callback)
         else:
-            with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for idx, (fpath, arcname) in enumerate(entries, start=1):
-                    if cancel_event and cancel_event.is_set():
-                        raise InterruptedError("Archive creation cancelled.")
-                    zf.write(str(fpath), arcname=arcname)
-                    if progress_callback:
-                        progress_callback(idx, total, f"Added {arcname}")
-    else:
-        with py7zr.SevenZipFile(dest, "w", password=pw) as szf:
-            for idx, (fpath, arcname) in enumerate(entries, start=1):
-                if cancel_event and cancel_event.is_set():
-                    raise InterruptedError("Archive creation cancelled.")
-                szf.write(str(fpath), arcname=arcname)
-                if progress_callback:
-                    progress_callback(idx, total, f"Added {arcname}")
+            with py7zr.SevenZipFile(tmp_path, "w", password=pw) as szf:
+                _write_entries(szf, entries, cancel_event, progress_callback)
+
+        os.replace(tmp_path, dest)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
     return str(dest)
