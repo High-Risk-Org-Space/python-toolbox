@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import py7zr
 from PIL import Image
 
 from core.workflow import Workflow, WorkflowEngine
@@ -65,6 +66,82 @@ def test_archive_creator_zip_and_7z(tmp_path: Path):
     sz_out = tmp_path / "out.7z"
     created_7z = create_archive(str(src_dir), output_path=str(sz_out), archive_format="7z", password="pw123")
     assert Path(created_7z).is_file()
+
+
+@pytest.mark.parametrize("fmt,password", [("zip", None), ("zip", "pw123"), ("7z", None)])
+def test_archive_creator_cleanup_on_cancel_and_error(tmp_path: Path, fmt: str, password: str | None):
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "a.txt").write_text("alpha", encoding="utf-8")
+    (src_dir / "b.txt").write_text("beta", encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    dest = out_dir / f"bundle.{fmt}"
+
+    # Mid-run cancel removes temp file and leaves no partial archive at dest
+    ev = threading.Event()
+
+    def _cancel_after_first(idx: int, total: int, msg: str) -> None:
+        ev.set()
+
+    with pytest.raises(InterruptedError):
+        create_archive(
+            str(src_dir),
+            output_path=str(dest),
+            archive_format=fmt,
+            password=password,
+            cancel_event=ev,
+            progress_callback=_cancel_after_first,
+        )
+
+    assert not dest.exists()
+    assert list(out_dir.iterdir()) == []
+
+    # Pre-existing dest is preserved on error and temp file is removed
+    dest.write_bytes(b"existing-archive")
+
+    def _boom(idx: int, total: int, msg: str) -> None:
+        raise RuntimeError("simulated write failure")
+
+    with pytest.raises(RuntimeError, match="simulated write failure"):
+        create_archive(
+            str(src_dir),
+            output_path=str(dest),
+            archive_format=fmt,
+            password=password,
+            progress_callback=_boom,
+        )
+
+    assert dest.read_bytes() == b"existing-archive"
+    assert [p.name for p in out_dir.iterdir()] == [dest.name]
+
+
+def test_archive_creator_excludes_output_and_temp_inside_source(tmp_path: Path):
+    src_dir = tmp_path / "project"
+    src_dir.mkdir()
+    (src_dir / "keep.txt").write_text("keep", encoding="utf-8")
+
+    # Test zip with pre-existing output file inside source_path
+    zip_dest = src_dir / "out.zip"
+    zip_dest.write_bytes(b"stale-zip")
+    create_archive(str(src_dir), output_path=str(zip_dest), archive_format="zip")
+
+    with zipfile.ZipFile(zip_dest, "r") as zf:
+        names = zf.namelist()
+    assert names == ["project/keep.txt"]
+
+    # Test 7z with output file inside source_path (also excludes zip_dest if we test fresh dir)
+    sz_src = tmp_path / "project7z"
+    sz_src.mkdir()
+    (sz_src / "keep.txt").write_text("keep7z", encoding="utf-8")
+    sz_dest = sz_src / "out.7z"
+    sz_dest.write_bytes(b"stale-7z")
+    create_archive(str(sz_src), output_path=str(sz_dest), archive_format="7z")
+
+    with py7zr.SevenZipFile(sz_dest, "r") as szf:
+        names_7z = szf.getnames()
+    assert names_7z == ["project7z/keep.txt"]
 
 
 def test_checksum_compute_and_verify(tmp_path: Path):
