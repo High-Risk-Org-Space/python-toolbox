@@ -190,6 +190,3 @@ Please see our **[Contribution Guide](CONTRIBUTING.md)** for detailed instructio
 - Running the automated test suite.
 - Project-specific coding standards (Catalyst, Aegis, Trace).
 
-## 📝 License
-
-All rights reserved.
