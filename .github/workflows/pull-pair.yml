@@ -1,0 +1,25 @@
+name: Pull private pair
+
+# What it does: every 30 minutes, pulls the private pair's dev tree, scans it
+# fail-closed, and publishes it as one snapshot commit on main here.
+# Heavy CI runs in this public repo on the synced tree.
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pull:
+    uses: High-Risk-Org-Space/.github/.github/workflows/pull-public-pair.yml@d695ad4fff156f7fe7f989e7282bb256a83c0543
+    with:
+      private_repo: High-Risk-Org-Space/python-toolbox-private
+      source_branch: dev
+      target_branch: main
+      workflow_ref: d695ad4fff156f7fe7f989e7282bb256a83c0543
+      extra_blocked_files: wp_autoguard_config.json
+    secrets:
+      read_token: ${{ secrets.PAIR_SYNC_READ_TOKEN }}
