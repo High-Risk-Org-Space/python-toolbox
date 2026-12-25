@@ -1,5 +1,4 @@
 """Validates file operations stay within allowed scope to prevent accidental data loss."""
-import os
 from pathlib import Path
 
 def is_within_scope(file_path, allowed_scope):
@@ -8,7 +7,7 @@ def is_within_scope(file_path, allowed_scope):
         file_resolved = Path(file_path).resolve()
         scope_resolved = Path(allowed_scope).resolve()
         return file_resolved.is_relative_to(scope_resolved)
-    except (ValueError, OSError):
+    except (TypeError, ValueError, OSError):
         return False
 
 def validate_operation(file_path, scope, operation_name="operation"):
