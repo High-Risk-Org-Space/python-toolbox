@@ -8,7 +8,6 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from core.media import MediaProcessor
 from utils.tool_registry import register_tool
 
 _LRC_TIME_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
@@ -60,7 +59,7 @@ def convert_lrc_file(
     if not src.is_file():
         raise FileNotFoundError(f"Subtitle file not found: {input_path}")
 
-    fmt = output_format.lower().lstrip(".")
+    fmt = output_format.strip().lower().lstrip(".")
     if fmt not in {"vtt", "srt"}:
         raise ValueError(f"Unsupported subtitle format: {output_format}")
 
@@ -99,7 +98,9 @@ def batch_lrc_convert(
     for root, _, files in iterator:
         for fname in sorted(files):
             if fname.lower().endswith(".lrc"):
-                converted.append(convert_lrc_file(os.path.join(root, fname), output_format=output_format))
+                candidate = os.path.join(root, fname)
+                if os.path.isfile(candidate):
+                    converted.append(convert_lrc_file(candidate, output_format=output_format))
     return converted
 
 
@@ -112,7 +113,9 @@ def extract_audio(
     src = Path(video_path).resolve()
     if not src.is_file():
         raise FileNotFoundError(f"Video file not found: {video_path}")
-    fmt = output_format.lower().lstrip(".")
+    fmt = output_format.strip().lower().lstrip(".")
+    if not fmt:
+        raise ValueError(f"Unsupported audio format: {output_format}")
     out_dir = Path(output_dir).resolve() if output_dir else src.parent
     out_dir.mkdir(parents=True, exist_ok=True)
     dest = out_dir / f"{src.stem}.{fmt}"
