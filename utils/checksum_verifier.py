@@ -42,6 +42,9 @@ def compute_checksums(
         if algo not in SUPPORTED_ALGORITHMS:
             raise ValueError(f"Unsupported algorithm: {algo}")
 
+    if not algos:
+        return {}
+
     hashers = {algo: hashlib.new(algo) for algo in algos}
     with open(file_path, "rb") as f:
         while True:
@@ -67,8 +70,10 @@ def verify_checksum(
     algorithm: Optional[str] = None,
 ) -> ChecksumVerificationResult:
     """Verify a file against an expected hex digest or another file."""
+    algo_override = algorithm.strip().lower() if algorithm else ""
+
     if compare_file_path:
-        algo = (algorithm or "sha256").lower().strip()
+        algo = algo_override or "sha256"
         actual = compute_checksums(file_path, [algo])[algo]
         expected = compute_checksums(compare_file_path, [algo])[algo]
         return ChecksumVerificationResult(
@@ -83,7 +88,7 @@ def verify_checksum(
         raise ValueError("Provide an expected hash or a comparison file.")
 
     cleaned = expected_hash.strip().lower()
-    algo = (algorithm or _DIGEST_LENGTH_MAP.get(len(cleaned), "sha256")).lower().strip()
+    algo = algo_override or _DIGEST_LENGTH_MAP.get(len(cleaned), "sha256")
     actual = compute_checksums(file_path, [algo])[algo]
     return ChecksumVerificationResult(
         file_path=file_path,
