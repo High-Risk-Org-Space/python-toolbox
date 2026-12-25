@@ -32,7 +32,7 @@ def _extract_items_from_file(
         compiled = re.compile(regex_pattern)
         items: Set[str] = set()
         for match in compiled.finditer(text):
-            val = match.group(1) if match.groups() else match.group(0)
+            val = next((g for g in match.groups() if g is not None), match.group(0))
             val = val.strip()
             if val or not ignore_empty:
                 items.add(val)
@@ -79,6 +79,7 @@ def compare_file_sets(
                     raise FileNotFoundError(f"File not found: {raw}")
                 resolved_files.append(p)
 
+    resolved_files = list(dict.fromkeys(resolved_files))
     if len(resolved_files) < 2:
         raise ValueError("Provide at least 2 files (or a directory with at least 2 matching files) to compare.")
 
