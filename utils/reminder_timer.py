@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
-from typing import Callable, List, Optional
+from typing import Callable, Iterable, List, Optional
 
 from utils.tool_registry import register_tool
 
@@ -18,13 +18,24 @@ DEFAULT_PRESETS = {
 }
 
 
-def parse_reminders(raw: str | List[str]) -> List[str]:
+def parse_reminders(raw: str | Iterable[str] | None) -> List[str]:
     """Parse comma- or newline-separated reminder labels."""
-    if isinstance(raw, list):
-        items = [str(x).strip() for x in raw if str(x).strip()]
-    else:
+    if raw is None:
+        return ["Reminder"]
+    if isinstance(raw, str):
         items = [x.strip() for x in raw.replace(",", "\n").splitlines() if x.strip()]
+    else:
+        items = [str(x).strip() for x in raw if str(x).strip()]
     return items or ["Reminder"]
+
+
+def _escape_applescript_string(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
 
 
 def send_desktop_notification(title: str, message: str) -> bool:
@@ -32,28 +43,28 @@ def send_desktop_notification(title: str, message: str) -> bool:
     system = platform.system().lower()
     try:
         if system == "darwin" and shutil.which("osascript"):
-            safe_title = title.replace('"', '\\"')
-            safe_msg = message.replace('"', '\\"')
-            subprocess.run(
+            safe_title = _escape_applescript_string(title)
+            safe_msg = _escape_applescript_string(message)
+            res = subprocess.run(
                 ["osascript", "-e", f'display notification "{safe_msg}" with title "{safe_title}"'],
                 capture_output=True,
                 timeout=5,
                 check=False,
             )
-            return True
+            return res is None or res.returncode == 0
 
         if system == "linux" and shutil.which("notify-send"):
-            subprocess.run(
-                ["notify-send", title, message],
+            res = subprocess.run(
+                ["notify-send", "--", title, message],
                 capture_output=True,
                 timeout=5,
                 check=False,
             )
-            return True
+            return res is None or res.returncode == 0
 
         if system == "windows" and shutil.which("powershell"):
-            safe_title = title.replace("'", "''")
-            safe_msg = message.replace("'", "''")
+            safe_title = title.replace("'", "''").replace("\r", " ").replace("\n", " ")
+            safe_msg = message.replace("'", "''").replace("\r", " ").replace("\n", " ")
             ps_script = (
                 "[reflection.assembly]::loadwithpartialname('System.Windows.Forms') | Out-Null;"
                 "$n = New-Object System.Windows.Forms.NotifyIcon;"
@@ -61,13 +72,13 @@ def send_desktop_notification(title: str, message: str) -> bool:
                 "$n.Visible = $true;"
                 f"$n.ShowBalloonTip(5000, '{safe_title}', '{safe_msg}', [System.Windows.Forms.ToolTipIcon]::Info)"
             )
-            subprocess.run(
+            res = subprocess.run(
                 ["powershell", "-NoProfile", "-Command", ps_script],
                 capture_output=True,
                 timeout=5,
                 check=False,
             )
-            return True
+            return res is None or res.returncode == 0
     except Exception:
         return False
     return False

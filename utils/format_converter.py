@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import datetime
 import io
 import json
 import re
@@ -13,6 +14,14 @@ from typing import Any, Dict, List
 import yaml
 
 from utils.tool_registry import register_tool
+
+
+def _json_default(value: Any) -> Any:
+    if isinstance(value, (datetime.date, datetime.datetime)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return base64.b64encode(value).decode("ascii")
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 @register_tool(
@@ -39,7 +48,7 @@ def convert_structured_text(text: str, source_format: str, target_format: str) -
         data = list(reader)
 
     if dst_fmt == "json":
-        return json.dumps(data, indent=2, ensure_ascii=False)
+        return json.dumps(data, indent=2, ensure_ascii=False, default=_json_default)
     if dst_fmt == "yaml":
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
@@ -73,7 +82,8 @@ def transform_encoding(text: str, operation: str) -> str:
     if op == "base64_encode":
         return base64.b64encode(text.encode("utf-8")).decode("ascii")
     if op == "base64_decode":
-        return base64.b64decode(text.strip().encode("ascii")).decode("utf-8")
+        cleaned = "".join(text.split())
+        return base64.b64decode(cleaned.encode("ascii"), validate=True).decode("utf-8")
     if op == "url_encode":
         return urllib.parse.quote(text, safe="")
     if op == "url_decode":
