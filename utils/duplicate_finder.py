@@ -8,7 +8,7 @@ import shutil
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional
 
 from utils.tool_registry import register_tool
 
@@ -81,13 +81,13 @@ def _unique_quarantine_dest(quarantine_root: Path, base_dir: Path, src_path: Pat
         rel = Path(src_path.name)
     candidate = quarantine_root / rel
     candidate.parent.mkdir(parents=True, exist_ok=True)
-    if not candidate.exists():
+    if not candidate.exists() and not candidate.is_symlink():
         return candidate
     stem, suffix = candidate.stem, candidate.suffix
     idx = 1
     while True:
         alt = candidate.with_name(f"{stem}_{idx}{suffix}")
-        if not alt.exists():
+        if not alt.exists() and not alt.is_symlink():
             return alt
         idx += 1
 
@@ -98,18 +98,25 @@ def find_duplicates(
     min_size_bytes: int = 1,
     cancel_event: Optional[threading.Event] = None,
     progress_callback: Optional[Callable[[int, int, str], None]] = None,
+    exclude_dirs: Optional[Iterable[str | Path]] = None,
 ) -> DuplicateReport:
     """Scan a directory for duplicate files using size -> partial hash -> full SHA-256."""
     base_dir = Path(directory).resolve()
     if not base_dir.is_dir():
         raise NotADirectoryError(f"Directory does not exist: {directory}")
 
+    excluded_roots = {Path(p).resolve() for p in (exclude_dirs or ())} - {base_dir}
     report = DuplicateReport(directory=str(base_dir))
     by_size: Dict[int, List[str]] = {}
 
     iterator = os.walk(base_dir) if recursive else [(str(base_dir), [], os.listdir(base_dir))]
     for root, dirs, files in iterator:
-        dirs[:] = [d for d in dirs if d not in {".git", "__pycache__", "_duplicates_quarantine"}]
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in {".git", "__pycache__", "_duplicates_quarantine"}
+            and (Path(root) / d).resolve() not in excluded_roots
+        ]
         for fname in files:
             if cancel_event and cancel_event.is_set():
                 report.cancelled = True
@@ -190,19 +197,23 @@ def clean_duplicates(
     if keep not in {"oldest", "newest", "shortest_path"}:
         raise ValueError(f"Unsupported keep strategy: {keep}")
 
+    base_dir = Path(directory).resolve()
+    q_root = Path(quarantine_dir).resolve() if quarantine_dir else (base_dir / "_duplicates_quarantine")
+    exclude_dirs = (q_root,) if mode == "quarantine" else None
+
     report = find_duplicates(
         directory=directory,
         recursive=recursive,
         min_size_bytes=min_size_bytes,
         cancel_event=cancel_event,
         progress_callback=progress_callback,
+        exclude_dirs=exclude_dirs,
     )
     report.mode = mode
     if report.cancelled:
         return report
 
     base_dir = Path(report.directory)
-    q_root = Path(quarantine_dir).resolve() if quarantine_dir else (base_dir / "_duplicates_quarantine")
     if mode == "quarantine":
         report.quarantine_dir = str(q_root)
 
@@ -210,7 +221,11 @@ def clean_duplicates(
         if cancel_event and cancel_event.is_set():
             report.cancelled = True
             break
-        kept = _pick_kept_file(group.files, keep=keep)
+        try:
+            kept = _pick_kept_file(group.files, keep=keep)
+        except OSError as exc:
+            report.errors.append(f"{group.sha256}: {exc}")
+            continue
         group.kept_file = kept
         if mode == "preview":
             continue
