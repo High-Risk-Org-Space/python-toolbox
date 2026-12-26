@@ -26,7 +26,10 @@ def combine_yml_files(directory: str) -> str:
     strategy = CombineYAMLStrategy(output_file)
     run_batch_operation(directory, strategy)
 
-    return f"YAML combination complete. Output saved to {output_file}"
+    if strategy.saved_output_path is None:
+        return f"No YAML files found in {directory}; no output file was created."
+
+    return f"YAML combination complete. Output saved to {strategy.saved_output_path}"
 
 def main():
     """Prompts the user for a directory and runs the YAML combination."""

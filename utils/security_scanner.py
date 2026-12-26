@@ -6,14 +6,12 @@ sensitive data, such as API keys, private credentials, and personal information,
 helping to secure the codebase before deployment.
 """
 
-import os
 import re
-from tkinter import messagebox
 from utils.path_utils import normalize_path, iter_files
 
 # Patterns for common sensitive information
 PATTERNS = {
-    'api_key': r'api[_-]?key[\s:=]\s*[\'"]([a-zA-Z0-9_]+)[\'"]',
+    'api_key': r'api[_-]?key\s*[:=]\s*[\'"]([a-zA-Z0-9_]+)[\'"]',
     'aws_access_key': r'AKIA[0-9A-Z]{16}',
     'private_key': r'-----BEGIN ((RSA|OPENSSH) )?PRIVATE KEY-----',
     'email': r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}',

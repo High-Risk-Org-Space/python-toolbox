@@ -591,11 +591,11 @@ class FileNamingManager:
             The filename with the specified prefix and style applied.
         """
         # Apply prefix style
+        if style == 'none' or not prefix:
+            return filename  # No prefix
         if style == 'short':
             prefix = prefix[:3]  # Use only first 3 characters
-        elif style == 'none':
-            return filename  # No prefix
-        
+
         # Add prefix with underscore separator
         return f"{prefix}_{filename}"
 

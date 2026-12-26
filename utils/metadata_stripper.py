@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -82,8 +81,18 @@ def _strip_image_metadata(src: Path, dest: Path) -> None:
         fmt = img.format or src.suffix.lstrip(".").upper()
         if fmt.upper() == "JPG":
             fmt = "JPEG"
+        palette = None
+        if transposed.mode == "P":
+            if "transparency" in transposed.info:
+                transposed = transposed.convert("RGBA")
+            else:
+                palette = transposed.getpalette()
+        elif transposed.mode == "PA":
+            transposed = transposed.convert("RGBA")
         # Copy raw pixel data into a clean image without exif/info metadata
         clean = Image.frombytes(transposed.mode, transposed.size, transposed.tobytes())
+        if palette is not None:
+            clean.putpalette(palette)
         if fmt.upper() == "JPEG" and clean.mode not in ("RGB", "L"):
             clean = clean.convert("RGB")
         fd, tmp_path = tempfile.mkstemp(prefix=".strip_", suffix=dest.suffix, dir=str(dest.parent))
