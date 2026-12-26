@@ -19,12 +19,14 @@ def load_env_file(env_path=None):
     if not os.path.exists(env_path):
         return
 
-    with open(env_path, 'r') as f:
+    with open(env_path, 'r', encoding='utf-8') as f:
         for line in f:
             line = line.strip()
             if line and not line.startswith('#') and '=' in line:
                 key, value = line.split('=', 1)
-                os.environ[key.strip()] = value.strip()
+                key = key.strip()
+                if key:
+                    os.environ[key] = value.strip()
 
 def get_env_var(key, default=None):
     """Gets an environment variable with an optional default value.

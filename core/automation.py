@@ -12,7 +12,6 @@ import time
 import urllib.request
 import asyncio
 import logging
-import time
 from typing import List, Dict, Any, Optional
 from abc import ABC, abstractmethod
 from playwright.async_api import async_playwright, Page, Browser, Error
