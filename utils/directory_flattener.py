@@ -23,7 +23,7 @@ def flatten_directory(directory: str, categorize: bool = False, prefix_style: st
         prefix_style: Prefix style for filenames ('full', 'short', 'none').
     """
     directory = normalize_path(directory)
-    if not os.path.isdir(directory):
+    if not directory or not os.path.isdir(directory):
         messagebox.showerror("Error", "Invalid directory path.")
         return
 

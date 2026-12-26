@@ -29,7 +29,6 @@ class PingMonitorStrategy(MonitorStrategy):
     def __init__(self, target: str, timeout: int = 1):
         self.target = target
         self.timeout = timeout
-        self._param = '-n' if platform.system().lower() == 'windows' else '-c'
 
     def check(self) -> bool:
         sys_name = platform.system().lower()
