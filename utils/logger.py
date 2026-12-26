@@ -3,16 +3,13 @@ import os
 import sys
 import time
 import functools
-import traceback
-from datetime import datetime
 from utils import global_variables as gv
 
 def setup_logging(log_file_name="application.log"):
     """
     Sets up the central logging configuration.
     """
-    if not os.path.exists(gv.LOG_DIR):
-        os.makedirs(gv.LOG_DIR)
+    os.makedirs(gv.LOG_DIR, exist_ok=True)
 
     log_path = os.path.join(gv.LOG_DIR, log_file_name)
 
@@ -55,9 +52,7 @@ def log_execution(func):
         # Log arguments (be careful with large objects, maybe truncate or skip)
         arg_str = ", ".join([repr(a) for a in args])
         kwarg_str = ", ".join([f"{k}={v!r}" for k, v in kwargs.items()])
-        params = f"{arg_str}"
-        if kwarg_str:
-            params += f", {kwarg_str}"
+        params = ", ".join(part for part in (arg_str, kwarg_str) if part)
         
         logger.debug(f"Entering {func.__name__} with args: ({params})")
         

@@ -3,7 +3,6 @@
 import csv
 import asyncio
 import logging
-import os
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from playwright.async_api import Page
@@ -126,7 +125,8 @@ async def run_automation(choice: str, csv_path: str, logger: logging.Logger):
 
     with open(csv_path, newline='', encoding='utf-8') as f:
         reader = csv.DictReader(f)
-        if "Old URL" not in reader.fieldnames or "New URL" not in reader.fieldnames:
+        fieldnames = reader.fieldnames or []
+        if "Old URL" not in fieldnames or "New URL" not in fieldnames:
             raise ValueError("CSV must contain 'Old URL' and 'New URL' columns.")
         data = list(reader)
 
