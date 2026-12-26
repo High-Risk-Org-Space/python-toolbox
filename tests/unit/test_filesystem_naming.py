@@ -88,3 +88,16 @@ class TestFileNamingManagerHashing(unittest.TestCase):
         # Assert that original files still exist, untouched
         self.assertTrue(os.path.exists(self.file1_path))
         self.assertTrue(os.path.exists(self.file2_path))
+
+
+class TestFileNamingManagerAddPrefix(unittest.TestCase):
+
+    def test_add_prefix_styles(self):
+        self.assertEqual(FileNamingManager.add_prefix("doc.txt", "archive", "full"), "archive_doc.txt")
+        self.assertEqual(FileNamingManager.add_prefix("doc.txt", "archive", "short"), "arc_doc.txt")
+        self.assertEqual(FileNamingManager.add_prefix("doc.txt", "archive", "none"), "doc.txt")
+
+    def test_add_prefix_empty_prefix_omits_leading_underscore(self):
+        self.assertEqual(FileNamingManager.add_prefix("doc.txt", "", "full"), "doc.txt")
+        self.assertEqual(FileNamingManager.add_prefix("doc.txt", "", "short"), "doc.txt")
+        self.assertEqual(FileNamingManager.add_prefix("doc.txt", "", "none"), "doc.txt")

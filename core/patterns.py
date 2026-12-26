@@ -639,7 +639,16 @@ class CombineYAMLStrategy(BatchStrategy):
     def __init__(self, output_file: str, **kwargs):
         super().__init__(**kwargs)
         self.output_file = output_file
+        self.saved_output_path: Optional[str] = None
         self.combined_data = {}
+
+    def get_extensions(self) -> Optional[Iterable[str]]:
+        """Restrict batch scanning to YAML files."""
+        return ('.yml', '.yaml')
+
+    def filter(self, file_path: str) -> bool:
+        """Skip the target output file so it is never merged into itself."""
+        return os.path.normcase(os.path.abspath(file_path)) != os.path.normcase(os.path.abspath(self.output_file))
 
     def execute(self, file_path: str) -> Optional[str]:
         """Reads a YAML file and adds its content to the combined_data dict."""
@@ -655,6 +664,7 @@ class CombineYAMLStrategy(BatchStrategy):
 
     def finalize(self) -> None:
         """Writes the combined data to the output YAML file."""
+        self.saved_output_path = None
         if not self.combined_data:
             logging.warning("No YAML data was combined; output file will not be created.")
             return
@@ -668,6 +678,7 @@ class CombineYAMLStrategy(BatchStrategy):
         try:
             with open(output_path, 'w') as file:
                 yaml.dump(self.combined_data, file, default_flow_style=False)
+            self.saved_output_path = output_path
             logging.info(f"Combined YAML saved as {output_path}")
         except Exception as e:
             logging.error(f"Error writing combined YAML file: {e}")
