@@ -11,7 +11,6 @@ from core.patterns import (
     RemoveBatchStrategy,
     RegexMatchingStrategy,
     SimpleMatchingStrategy,
-    SizeFilter,
 )
 
 def rename_pattern(directory, pattern, replacement, use_regex=False, recursive=False):
