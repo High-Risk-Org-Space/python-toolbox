@@ -210,7 +210,8 @@ class PollingMonitor:
                             self.logger.error("Error in monitor on_status_change handler: %s", e)
                     self.disconnect_start = None
 
-                time.sleep(self.interval)
+                if self.is_running:
+                    time.sleep(self.interval)
         except KeyboardInterrupt:
             self.logger.info("Monitor stopped by user.")
         finally:
