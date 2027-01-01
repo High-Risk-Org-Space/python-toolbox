@@ -169,6 +169,9 @@ class TestMonitoringFramework(unittest.TestCase):
         monitor = PollingMonitor([strategy], MajorityThresholdPolicy(), interval=1.0)
         events = []
 
+        clock = [100.0]
+        timestamps = iter([110.0, 125.5])
+
         class RecordingHandler(MonitorEventHandler):
             def on_check(self, is_healthy, results):
                 if monitor.test_count == 1:
@@ -183,8 +186,12 @@ class TestMonitoringFramework(unittest.TestCase):
 
         monitor.add_handler(RecordingHandler())
 
-        # Call order for time.time(): start_time, disconnect_start, reconnect_time
-        with patch('time.time', side_effect=[100.0, 110.0, 125.5]), patch('time.sleep'):
+        def advance_clock(_interval):
+            clock[0] = next(timestamps)
+
+        # Advance the mock clock between cycles so logging's time.time() calls cannot exhaust a sequence.
+        with patch('core.monitoring.time.time', side_effect=lambda: clock[0]), \
+             patch('core.monitoring.time.sleep', side_effect=advance_clock):
             monitor.run()
 
         self.assertEqual(monitor.test_count, 3)
