@@ -131,5 +131,73 @@ class TestMonitoringFramework(unittest.TestCase):
         # Verify that the second handler was still called despite the first one failing
         self.assertEqual(success_handler.on_check.call_count, 2)
 
+    def test_monitor_run_skips_sleep_after_stop_in_on_check(self):
+        monitor = PollingMonitor([MockStrategy(True)], MajorityThresholdPolicy(), interval=5.0)
+
+        class StoppingHandler(MonitorEventHandler):
+            def on_status_change(self, is_healthy, transition_time, downtime=None):
+                pass
+
+            def on_check(self, is_healthy, results):
+                monitor.stop()
+
+        monitor.add_handler(StoppingHandler())
+
+        with patch('time.sleep') as mock_sleep:
+            monitor.run()
+
+        self.assertEqual(monitor.test_count, 1)
+        mock_sleep.assert_not_called()
+
+    def test_monitor_run_skips_sleep_after_stop_in_on_status_change(self):
+        monitor = PollingMonitor([MockStrategy(False)], MajorityThresholdPolicy(), interval=5.0)
+
+        class StoppingHandler(MonitorEventHandler):
+            def on_status_change(self, is_healthy, transition_time, downtime=None):
+                monitor.stop()
+
+        monitor.add_handler(StoppingHandler())
+
+        with patch('time.sleep') as mock_sleep:
+            monitor.run()
+
+        self.assertEqual(monitor.test_count, 1)
+        mock_sleep.assert_not_called()
+
+    def test_monitor_run_emits_transitions_and_downtime(self):
+        strategy = MockStrategy(True)
+        monitor = PollingMonitor([strategy], MajorityThresholdPolicy(), interval=1.0)
+        events = []
+
+        clock = [100.0]
+        timestamps = iter([110.0, 125.5])
+
+        class RecordingHandler(MonitorEventHandler):
+            def on_check(self, is_healthy, results):
+                if monitor.test_count == 1:
+                    strategy.result = False
+                elif monitor.test_count == 2:
+                    strategy.result = True
+                elif monitor.test_count == 3:
+                    monitor.stop()
+
+            def on_status_change(self, is_healthy, transition_time, downtime=None):
+                events.append((is_healthy, transition_time, downtime))
+
+        monitor.add_handler(RecordingHandler())
+
+        def advance_clock(_interval):
+            clock[0] = next(timestamps)
+
+        # Advance the mock clock between cycles so logging's time.time() calls cannot exhaust a sequence.
+        with patch('core.monitoring.time.time', side_effect=lambda: clock[0]), \
+             patch('core.monitoring.time.sleep', side_effect=advance_clock):
+            monitor.run()
+
+        self.assertEqual(monitor.test_count, 3)
+        self.assertTrue(monitor.is_healthy)
+        self.assertIsNone(monitor.disconnect_start)
+        self.assertEqual(events, [(False, 110.0, None), (True, 125.5, 15.5)])
+
 if __name__ == '__main__':
     unittest.main()
