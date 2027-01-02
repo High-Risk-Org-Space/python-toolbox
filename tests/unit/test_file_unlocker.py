@@ -311,3 +311,18 @@ def test_rar_handler_with_mocked_cli(tmp_path: Path, monkeypatch):
     assert r_ext.unlocked_count == 1
     assert r_ext.entries[0].extracted is True
     assert (Path(r_ext.entries[0].output_path) / "inside.txt").read_text(encoding="utf-8") == "rar-ok"
+
+
+def test_batch_does_not_skip_when_ancestor_matches_subfolder(tmp_path: Path):
+    target = tmp_path / "unlocked" / "files"
+    _make_pdf(target / "doc.pdf", password="AncestorPass")
+
+    report = unlock_files(
+        target_path=str(target),
+        passwords=["AncestorPass"],
+        formats="pdf",
+        output_subfolder="unlocked",
+        recursive=True,
+    )
+    assert report.unlocked_count == 1
+    assert (target / "unlocked" / "doc.pdf").exists()

@@ -290,3 +290,30 @@ def test_phrase_builder_enforces_hard_cap():
     )
     assert truncated is True
     assert len(candidates) == PDFUnlocker.MAX_PHRASE_CANDIDATES
+
+
+def test_unlock_directory_does_not_skip_when_ancestor_matches_subfolder(tmp_path: Path):
+    target = tmp_path / "unlocked" / "pdfs"
+    _make_pdf(target / "doc.pdf", password="AncestorPass")
+
+    report = unlock_pdfs(
+        target_path=str(target),
+        passwords=["AncestorPass"],
+        output_subfolder="unlocked",
+        recursive=True,
+    )
+    assert report.unlocked_count == 1
+    assert (target / "unlocked" / "doc.pdf").exists()
+
+    # Multi-segment output_subfolder skips exact relative path, not partial segment siblings
+    multi = tmp_path / "multi"
+    _make_pdf(multi / "out" / "keep.pdf", password="MultiPass")
+    _make_pdf(multi / "out" / "unlocked" / "skip.pdf", password="MultiPass")
+    report_multi = unlock_pdfs(
+        target_path=str(multi),
+        passwords=["MultiPass"],
+        output_subfolder="out/unlocked",
+        recursive=True,
+        check_only=True,
+    )
+    assert [Path(e.source_path).name for e in report_multi.entries] == ["keep.pdf"]

@@ -284,6 +284,32 @@ class PDFUnlocker:
         return os.path.join(*parts) if parts else ""
 
     @staticmethod
+    def _is_in_skip_subfolders(
+        file_path: str,
+        root_dir: Optional[Path],
+        skip_subfolders: Tuple[Tuple[str, ...], ...],
+    ) -> bool:
+        """Return True if file_path sits inside any configured relative subfolder."""
+        if not skip_subfolders:
+            return False
+        parent = Path(file_path).resolve().parent
+        if root_dir is not None:
+            try:
+                rel_parts = parent.relative_to(root_dir).parts
+            except ValueError:
+                return False
+        else:
+            rel_parts = parent.parts
+        for skip_parts in skip_subfolders:
+            n = len(skip_parts)
+            if n and any(
+                rel_parts[i : i + n] == skip_parts
+                for i in range(len(rel_parts) - n + 1)
+            ):
+                return True
+        return False
+
+    @staticmethod
     def _dedupe_path(candidate: Path, allow_same_as: Optional[Path] = None) -> Path:
         """Avoid overwriting an existing file unless it matches allow_same_as."""
         if not candidate.exists():
@@ -606,6 +632,7 @@ class PDFUnlocker:
             use_regex=use_regex,
             check_only=check_only,
             backend=active_backend,
+            root_dir=norm_target,
         )
         run_batch_operation(norm_target, strategy, recursive=recursive)
         return PDFUnlockReport(
@@ -633,6 +660,7 @@ class PDFUnlockBatchStrategy(BatchStrategy):
         use_regex: bool = False,
         check_only: bool = False,
         backend: Optional[str] = None,
+        root_dir: Optional[str] = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -656,15 +684,17 @@ class PDFUnlockBatchStrategy(BatchStrategy):
             self.matcher = PatternContext(matching_strategy)
 
         # Skip any files already inside configured output/original subfolders
-        self._skip_dirs = {
-            part
+        # relative to root_dir so ancestor names matching a subfolder do not
+        # hide the target directory itself.
+        self._root_dir = Path(normalize_path(root_dir)).resolve() if root_dir else None
+        self._skip_subfolders = tuple(
+            Path(sub).parts
             for sub in (
                 PDFUnlocker._clean_subfolder(output_subfolder),
                 PDFUnlocker._clean_subfolder(original_subfolder),
             )
             if sub
-            for part in Path(sub).parts
-        }
+        )
         self._created_paths: set[str] = set()
         self.entries: List[PDFUnlockEntry] = []
 
@@ -675,10 +705,8 @@ class PDFUnlockBatchStrategy(BatchStrategy):
         norm = normalize_path(file_path)
         if norm in self._created_paths:
             return False
-        if self._skip_dirs:
-            parent_parts = set(Path(norm).parent.parts)
-            if parent_parts & self._skip_dirs:
-                return False
+        if PDFUnlocker._is_in_skip_subfolders(norm, self._root_dir, self._skip_subfolders):
+            return False
         if self.matcher is None:
             return True
         return self.matcher.match(os.path.basename(file_path), self.pattern)

@@ -1190,6 +1190,7 @@ class FileUnlocker:
             pattern=pattern,
             use_regex=use_regex,
             check_only=check_only,
+            root_dir=norm_target,
         )
         run_batch_operation(norm_target, strategy, recursive=recursive)
         return FileUnlockReport(
@@ -1217,6 +1218,7 @@ class FileUnlockBatchStrategy(BatchStrategy):
         pattern: str = "",
         use_regex: bool = False,
         check_only: bool = False,
+        root_dir: Optional[str] = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -1240,15 +1242,15 @@ class FileUnlockBatchStrategy(BatchStrategy):
             )
             self.matcher = PatternContext(matching_strategy)
 
-        self._skip_dirs = {
-            part
+        self._root_dir = Path(normalize_path(root_dir)).resolve() if root_dir else None
+        self._skip_subfolders = tuple(
+            Path(sub).parts
             for sub in (
                 PDFUnlocker._clean_subfolder(output_subfolder),
                 PDFUnlocker._clean_subfolder(original_subfolder),
             )
             if sub
-            for part in Path(sub).parts
-        }
+        )
         self._created_paths: set[str] = set()
         self.entries: List[FileUnlockEntry] = []
 
@@ -1259,10 +1261,8 @@ class FileUnlockBatchStrategy(BatchStrategy):
         norm = normalize_path(file_path)
         if norm in self._created_paths:
             return False
-        if self._skip_dirs:
-            parent_parts = set(Path(norm).parent.parts)
-            if parent_parts & self._skip_dirs:
-                return False
+        if PDFUnlocker._is_in_skip_subfolders(norm, self._root_dir, self._skip_subfolders):
+            return False
         if self.matcher is None:
             return True
         return self.matcher.match(os.path.basename(file_path), self.pattern)
