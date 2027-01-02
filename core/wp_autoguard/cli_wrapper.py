@@ -210,7 +210,14 @@ class CLIWrapper:
         except Exception as e:
             self.logger.error(f"Refusing restore: bad manifest: {e}")
             return False
-        if os.path.realpath(manifest.get("site_path", "")) != site:
+        if not isinstance(manifest, dict):
+            self.logger.error("Refusing restore: manifest must be a JSON object.")
+            return False
+        manifest_site = manifest.get("site_path")
+        if not isinstance(manifest_site, str) or not manifest_site:
+            self.logger.error("Refusing restore: manifest missing valid site_path.")
+            return False
+        if os.path.realpath(manifest_site) != site:
             self.logger.error(
                 "Refusing restore: backup was taken from a different "
                 "site path than the restore target.")
@@ -268,6 +275,8 @@ class CLIWrapper:
                     os.unlink(d)
                 cls._sync_tree(s, d)
             else:
-                if os.path.isdir(d) and not os.path.islink(d):
+                if os.path.islink(d):
+                    os.unlink(d)
+                elif os.path.isdir(d):
                     shutil.rmtree(d)
                 shutil.copy2(s, d)
