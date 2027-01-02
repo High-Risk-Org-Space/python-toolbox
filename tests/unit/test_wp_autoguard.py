@@ -231,3 +231,39 @@ def test_browser_strategy_refuses_updates(tmp_path):
     status = asyncio.run(orch.run())
     assert status == "REFUSED_BROWSER_STRATEGY_NO_ROLLBACK"
     assert "REFUSED_BROWSER_STRATEGY_NO_ROLLBACK" in _report(tmp_path)
+
+
+def test_restore_refuses_non_dict_or_missing_site_path_manifest(tmp_path, monkeypatch):
+    site = _fake_wp_root(tmp_path)
+    backup = tmp_path / "backup"
+    (backup / "files").mkdir(parents=True)
+    (backup / "files" / "index.php").write_text("v1")
+    (backup / "database.sql").write_text("-- dump\n")
+    cli = CLIWrapper("wp")
+
+    # Running from inside the WP root must not let an empty/missing site_path
+    # resolve via os.path.realpath("") == cwd and match `site`.
+    monkeypatch.chdir(site)
+    for payload in ([], "not-a-dict", {}, {"site_path": ""}, {"site_path": None}):
+        (backup / "manifest.json").write_text(json.dumps(payload), encoding="utf-8")
+        with patch.object(cli, "run_command", side_effect=AssertionError("must not run")):
+            assert cli.restore_backup(str(site), str(backup)) is False
+
+
+def test_sync_tree_replaces_destination_symlink_instead_of_overwriting_target(tmp_path):
+    src = tmp_path / "src"
+    dst = tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "index.php").write_text("restored", encoding="utf-8")
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("untouched", encoding="utf-8")
+    link = dst / "index.php"
+    os.symlink(outside, link)
+
+    CLIWrapper._sync_tree(str(src), str(dst))
+
+    assert not os.path.islink(link)
+    assert link.read_text(encoding="utf-8") == "restored"
+    assert outside.read_text(encoding="utf-8") == "untouched"
